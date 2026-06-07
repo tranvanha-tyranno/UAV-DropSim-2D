@@ -1,8 +1,8 @@
 """
-mission/auto.py -- Chế độ TỰ ĐỘNG.  >>> ĐÂY LÀ FILE BẠN PHẢI TỰ CODE <<<
+mission/auto.py -- Chế độ TỰ ĐỘNG.
 
-Nhiệm vụ: hoàn thành mission (mission/mission.json — hiện tại "straight_8m" =
-bay thẳng dọc line 8m rồi dừng).
+Nhiệm vụ hiện tại: UAV bám line trắng ở đoạn đầu, sau đó tự quét vùng thả bằng
+camera và thả đủ 5 bóng vào các vòng màu.
 
 Chỉ chạm 2 cổng:
   - vision.read()           -> ndarray ảnh camera hiện tại (để detect line/vòng)
@@ -14,9 +14,9 @@ policy() trả về HighLevelCommand:
   - HighLevelCommand.drop(i)        # thả bóng từ dropper i
   - HighLevelCommand.none()         # đứng yên / kết thúc
 
-LƯU Ý: có sai số hướng ẩn -> lệnh "đi thẳng" sẽ TRÔI lệch. Muốn bám line phải
-dùng ảnh vision.read() để phát hiện độ lệch và bù vào dx. KHÔNG được đọc
-heading_bias (môi trường giấu). Bản mẫu dưới CHỈ đi thẳng ngây thơ -> sẽ trôi.
+LƯU Ý: có sai số hướng ẩn -> lệnh "đi thẳng" sẽ TRÔI lệch. Thuật toán không đọc
+heading_bias (môi trường giấu), mà tự hiệu chuẩn từ telemetry rồi dùng camera để
+bám line / detect vòng màu.
 """
 
 from __future__ import annotations
@@ -33,22 +33,10 @@ from mission.loader import Mission
 from vision.api import VisionAPI
 
 ACT_EVERY = 4   # số tick giữa 2 hành động (để xem cho rõ)
-
-
-def _search_waypoints() -> List[Tuple[float, float]]:
-    """Các điểm quét phủ vùng thả: tâm + vòng biên bán kính 2.5m."""
-    pts = [(7.9, 0.0), world.AREA_CENTER]
-    for deg in (180, 150, 120, 90, 60, 30, 0, 330, 300, 270, 240, 210):
-        a = math.radians(deg)
-        pts.append((
-            world.AREA_CENTER[0] + world.AREA_RADIUS * math.cos(a),
-            world.AREA_CENTER[1] + world.AREA_RADIUS * math.sin(a),
-        ))
-    return pts
-
-
-SEARCH_POINTS = _search_waypoints()
 TARGET_COUNT = world.N_DROPPERS
+SCAN_WIDTH_M = 2.6
+SCAN_FORWARD_M = 5.8
+SCAN_ROW_STEP_M = 0.8
 
 
 class AutoController(Controller):
@@ -66,7 +54,11 @@ class AutoController(Controller):
         self._bias_rad = 0.0
         self._calibrated = False
         self._target_pos: Optional[Tuple[float, float]] = None
-        self._waypoint_idx = 0
+        self._phase = "line"
+        self._line_lost_ticks = 0
+        self._scan_anchor: Optional[Tuple[float, float]] = None
+        self._scan_points: List[Tuple[float, float]] = []
+        self._scan_idx = 0
         self.message = "AUTO mission: tha bong het 5 o"
 
     def _calibrate_or_move(self, telemetry) -> Optional[HighLevelCommand]:
@@ -150,6 +142,30 @@ class AutoController(Controller):
                 })
         return comps
 
+    def _detect_line(self, frame) -> Optional[Dict[str, float]]:
+        """Tìm đoạn line trắng hẹp trong camera để bám ở pha đầu."""
+        rgb = frame.astype(np.int16)
+        r = rgb[:, :, 0]
+        g = rgb[:, :, 1]
+        b = rgb[:, :, 2]
+        mask = (r > 220) & (g > 220) & (b > 220)
+
+        h, w = frame.shape[:2]
+        center_x = (w - 1) / 2.0
+        candidates = []
+        for comp in self._components(mask, min_pixels=40):
+            if comp["h"] < 55:
+                continue
+            if comp["w"] > 45:
+                continue
+            offset_m = (comp["cx"] - center_x) / world.SCALE
+            comp["offset_m"] = offset_m
+            candidates.append(comp)
+
+        if not candidates:
+            return None
+        return max(candidates, key=lambda c: c["h"])
+
     def _detect_targets(self, telemetry, frame) -> List[Dict[str, float]]:
         """Nhận diện các vòng còn màu trong frame và đổi sang tọa độ world."""
         rgb = frame.astype(np.int16)
@@ -191,12 +207,58 @@ class AutoController(Controller):
         ty, tx = self._target_pos
         return min(detections, key=lambda d: math.hypot(d["y_m"] - ty, d["x_m"] - tx))
 
-    def _next_search_command(self, telemetry) -> HighLevelCommand:
-        y_m, x_m = SEARCH_POINTS[self._waypoint_idx]
+    def _follow_line_command(self, telemetry, frame) -> Optional[HighLevelCommand]:
+        line = self._detect_line(frame)
+        if line is None:
+            self._line_lost_ticks += 1
+            if self._line_lost_ticks >= 2:
+                self._phase = "scan"
+                self._start_scan(telemetry)
+                return None
+            return self._move_to(telemetry, telemetry.y_m + 0.35, telemetry.x_m)
+
+        self._line_lost_ticks = 0
+        # offset_m > 0 nghĩa là line đang ở bên phải ảnh, UAV cần dịch phải.
+        dx_correction = max(-0.18, min(0.18, line["offset_m"] * 0.9))
+        self.message = f"Bom line: lech {line['offset_m']:+.2f}m"
+        return self._move_to(
+            telemetry,
+            telemetry.y_m + 0.45,
+            telemetry.x_m + dx_correction,
+        )
+
+    def _start_scan(self, telemetry) -> None:
+        self._scan_anchor = (telemetry.y_m, telemetry.x_m)
+        self._scan_points = self._build_scan_points(telemetry.y_m, telemetry.x_m)
+        self._scan_idx = 0
+        self.message = "Het line, bat dau scan ziczac"
+
+    @staticmethod
+    def _build_scan_points(start_y: float, center_x: float) -> List[Tuple[float, float]]:
+        """Quét ziczac theo vùng trước mặt, không dùng góc/vị trí sẵn của từng ô."""
+        points = [(start_y, center_x)]
+        rows = int(math.ceil(SCAN_FORWARD_M / SCAN_ROW_STEP_M))
+        for row in range(rows + 1):
+            y = start_y + row * SCAN_ROW_STEP_M
+            left = center_x - SCAN_WIDTH_M
+            right = center_x + SCAN_WIDTH_M
+            if row % 2 == 0:
+                points.extend([(y, left), (y, right)])
+            else:
+                points.extend([(y, right), (y, left)])
+        return points
+
+    def _next_scan_command(self, telemetry) -> HighLevelCommand:
+        if not self._scan_points:
+            self._start_scan(telemetry)
+
+        y_m, x_m = self._scan_points[self._scan_idx]
         if math.hypot(y_m - telemetry.y_m, x_m - telemetry.x_m) < 0.18:
-            self._waypoint_idx = (self._waypoint_idx + 1) % len(SEARCH_POINTS)
-            y_m, x_m = SEARCH_POINTS[self._waypoint_idx]
-        self.message = f"Quet vung tha: WP {self._waypoint_idx + 1}/{len(SEARCH_POINTS)}"
+            self._scan_idx += 1
+            if self._scan_idx >= len(self._scan_points):
+                self._start_scan(telemetry)
+            y_m, x_m = self._scan_points[self._scan_idx]
+        self.message = f"Scan ziczac: diem {self._scan_idx + 1}/{len(self._scan_points)}"
         return self._move_to(telemetry, y_m, x_m)
 
     def policy(self, telemetry, frame) -> HighLevelCommand:
@@ -204,9 +266,9 @@ class AutoController(Controller):
 
         Thuật toán:
         1. Đi thử 1 bước để suy ra sai số hướng từ telemetry.
-        2. Dùng ảnh RGB detect vòng đỏ/vàng/xanh.
-        3. Bay tới tâm vòng đang thấy; khi dropper nằm trên vòng thì thả.
-        4. Nếu chưa thấy vòng, quét các waypoint phủ vùng 5 ô.
+        2. Bám line trắng ở đoạn đầu.
+        3. Hết line thì quét ziczac trong vùng thả.
+        4. Thấy vòng màu thì bay vào vòng đó và thả.
         """
         if telemetry.dropped_count >= TARGET_COUNT or telemetry.balls_left <= 0:
             return HighLevelCommand.none()
@@ -233,10 +295,15 @@ class AutoController(Controller):
             dist = math.hypot(ty - telemetry.y_m, tx - telemetry.x_m)
             if dist < 0.04 and not detections:
                 self._target_pos = None
-                return self._next_search_command(telemetry)
+                return self._next_scan_command(telemetry)
             return self._move_to(telemetry, ty, tx)
 
-        return self._next_search_command(telemetry)
+        if self._phase == "line":
+            line_cmd = self._follow_line_command(telemetry, frame)
+            if line_cmd is not None:
+                return line_cmd
+
+        return self._next_scan_command(telemetry)
 
     # ═════════════════════════════════════════════════════════════════════════
 
@@ -273,7 +340,11 @@ class AutoController(Controller):
         self._bias_rad = 0.0
         self._calibrated = False
         self._target_pos = None
-        self._waypoint_idx = 0
+        self._phase = "line"
+        self._line_lost_ticks = 0
+        self._scan_anchor = None
+        self._scan_points = []
+        self._scan_idx = 0
 
     def status_lines(self) -> List[str]:
         telem = self.drone.get_telemetry()
@@ -288,6 +359,7 @@ class AutoController(Controller):
             "Mission: drop_all_5",
             f"  da tha   : {telem.dropped_count}/{TARGET_COUNT}",
             f"  bong con : {telem.balls_left}/{TARGET_COUNT}",
+            f"  phase    : {self._phase}",
             f"  lech huong: {bias}",
             f"  target   : {target}",
             ("  >> DONE <<" if self.done else "  dang chay..."),

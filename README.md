@@ -110,23 +110,27 @@ self.drone.command(HighLevelCommand.move(dy, dx) | .drop(i) | .none())
    - Đọc telemetry sau bước đó để biết thực tế bị lệch trái/phải bao nhiêu.
    - Từ đó tính góc lệch và bù ngược lại ở các lệnh bay sau.
 
-2. **Quét vùng thả**
-   - UAV đi vào vùng thả, bắt đầu từ phía gần line.
-   - Nếu chưa thấy vòng nào trong camera, UAV bay qua các waypoint quanh đường tròn vùng thả.
-   - Các waypoint này không phải vị trí từng ô; chúng chỉ là đường quét để camera có cơ hội nhìn thấy các ô.
+2. **Bám line ở đoạn đầu**
+   - Khi còn thấy line trắng trong camera, UAV giữ line gần giữa ảnh và bay tiến.
+   - Line chỉ dùng để đưa UAV vào vùng thả ban đầu, không dùng để tìm toàn bộ các ô.
 
-3. **Nhận diện vòng bằng camera**
+3. **Quét ziczac khi hết line**
+   - Khi không còn thấy line, UAV chuyển sang scan ziczac trong vùng trước mặt.
+   - Scan ziczac không dùng góc 180/150/... và không biết trước vị trí từng ô.
+   - Mục tiêu của scan chỉ là đưa camera đi qua đủ nhiều vùng để phát hiện vòng màu.
+
+4. **Nhận diện vòng bằng camera**
    - Thuật toán tách màu đỏ, vàng, xanh từ frame RGB.
    - Các pixel cùng màu được gom thành cụm bằng connected components.
    - Tâm cụm màu được đổi từ tọa độ ảnh sang tọa độ mét dựa trên `world.SCALE`.
 
-4. **Bay tới vòng và thả bóng**
+5. **Bay tới vòng và thả bóng**
    - Khi thấy một vòng, UAV bay tới tâm vòng đó.
    - Mỗi tick đều gọi `drone.suggest_dropper()` để kiểm tra có dropper nào đang nằm trên vòng chưa thả không.
    - Nếu có, UAV gửi lệnh `HighLevelCommand.drop(i)`.
    - Vòng đã thả sẽ chuyển sang màu xám, nên không bị detect lại.
 
-5. **Kết thúc**
+6. **Kết thúc**
    - Khi `telemetry.dropped_count == 5`, controller trả `HighLevelCommand.none()` và dừng.
 
 ### Pseudo-code
@@ -144,20 +148,36 @@ while chua_tha_du_5_o:
     neu_camera_thay_vong_mau:
         tinh_toa_do_vong_tu_anh
         bay_toi_vong
+        continue
+
+    neu_con_thay_line_trang:
+        bam_line_va_bay_tien
     else:
-        bay_qua_waypoint_ke_tiep_de_quet_vung_tha
+        scan_ziczac_de_tim_vong
 ```
 
-### Ghi chú về waypoint quét
+### Ghi chú về scan ziczac
 
-Trong `mission/auto.py`, các góc:
+Sau khi hết line, UAV không bay theo các góc quanh hình tròn nữa. Nó lấy vị trí hiện tại làm điểm
+bắt đầu, rồi quét trái/phải theo từng hàng:
+
+```text
+trai -> phai
+phai -> trai
+trai -> phai
+...
+```
+
+Các hằng số chính trong `mission/auto.py`:
 
 ```python
-180, 150, 120, 90, 60, 30, 0, 330, 300, 270, 240, 210
+SCAN_WIDTH_M = 2.6
+SCAN_FORWARD_M = 5.8
+SCAN_ROW_STEP_M = 0.8
 ```
 
-đại diện cho các điểm quanh biên vùng thả. Bắt đầu từ `180°` vì đây là phía gần line nhất, tức là
-hướng UAV đi vào vùng thả. Bước `30°` giúp quét đủ nhanh mà vẫn phủ được vùng camera.
+Nhờ vậy thuật toán thực tế hơn: line chỉ dùng ở đoạn đầu, còn việc tìm ô phụ thuộc vào camera và
+đường scan tự sinh.
 
 ### Quy ước
 - `move(dy, dx)`: 1 bước, engine tự giới hạn ≤ 0.5 m và áp sai số ẩn. Gọi lại mỗi tick.
