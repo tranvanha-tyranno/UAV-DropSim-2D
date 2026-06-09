@@ -1,0 +1,400 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage{iftex}
+\ifPDFTeX
+    \usepackage[utf8]{inputenc}
+    \usepackage[T1]{fontenc}
+\else
+    \usepackage{fontspec}
+\fi
+\usepackage[provide=*,vietnamese]{babel}
+\usepackage{amsmath}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+
+\geometry{margin=2.4cm}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!55!black,
+    urlcolor=blue!55!black
+}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    columns=fullflexible,
+    frame=single,
+    keepspaces=true,
+    showstringspaces=false
+}
+
+\title{\textbf{Báo cáo thuật toán điều khiển UAV tự động}\\
+\large Mô tả hiện thực trong \texttt{mission/auto.py}}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Mục tiêu bài toán}
+
+File \texttt{mission/auto.py} hiện thực bộ điều khiển tự động cho UAV trong mô
+phỏng thả bóng. Nhiệm vụ của UAV là đi theo line trắng ở đoạn đầu, tự tìm các
+vòng màu trong vùng thả và thả đủ 5 bóng vào 5 vòng. Thuật toán không được biết
+trước vị trí thật của từng vòng trong map khi điều khiển; nó chỉ sử dụng ảnh
+camera, telemetry và các lệnh điều khiển mức cao do simulator cung cấp.
+
+Các API chính được sử dụng gồm:
+
+\begin{itemize}
+    \item \texttt{vision.read()}: đọc ảnh camera RGB kích thước $640\times640$.
+    \item \texttt{drone.get\_telemetry()}: lấy vị trí hiện tại $(y,x)$, số bóng
+    còn lại và số vòng đã thả trúng.
+    \item \texttt{drone.command(cmd)}: gửi lệnh \texttt{MOVE}, \texttt{DROP}
+    hoặc \texttt{NONE}.
+    \item \texttt{drone.suggest\_dropper()}: kiểm tra dropper nào đang nằm trên
+    vòng hợp lệ để thả bóng.
+\end{itemize}
+
+\section{Quy ước tọa độ và ràng buộc}
+
+Hệ tọa độ của sân được viết dưới dạng $(y,x)$, đơn vị mét:
+
+\begin{itemize}
+    \item $+Y$: hướng tiến dọc theo line trắng.
+    \item $+X$: hướng sang phải.
+    \item Camera nhìn xuống từ UAV, tâm ảnh là vị trí UAV hiện tại.
+    \item Camera phủ vùng $2\,m\times2\,m$, tương ứng tỉ lệ
+    \texttt{world.SCALE} $=320$ pixel/m.
+    \item Mỗi lệnh di chuyển bị giới hạn bởi \texttt{world.MAX\_STEP\_M}
+    $=0.5\,m$.
+\end{itemize}
+
+Một khó khăn quan trọng là môi trường có sai số hướng ẩn. Khi gửi lệnh đi thẳng,
+UAV không đi đúng trục $Y$ mà bị lệch sang trái hoặc phải một góc nhỏ. Sai số này
+không được đọc trực tiếp từ simulator, vì vậy thuật toán phải tự hiệu chuẩn bằng
+telemetry.
+
+\section{Tổng quan thuật toán}
+
+Bộ điều khiển được tổ chức thành các pha sau:
+
+\begin{enumerate}
+    \item Hiệu chuẩn sai số hướng.
+    \item Bám line trắng để đi vào vùng thả.
+    \item Khi mất line, chuyển sang quét ziczac.
+    \item Trong mọi pha, nếu camera thấy vòng màu thì ưu tiên bay tới vòng.
+    \item Khi dropper nằm trên vòng, gửi lệnh thả bóng.
+    \item Dừng khi đã thả trúng đủ 5 vòng hoặc hết bóng.
+\end{enumerate}
+
+Thứ tự ưu tiên trong hàm \texttt{policy()} là:
+
+\begin{lstlisting}
+if da_tha_du_5_vong or het_bong:
+    return NONE
+
+if chua_hieu_chuan:
+    return lenh_hieu_chuan
+
+if co_dropper_dang_o_tren_vong:
+    return DROP
+
+if camera_thay_vong_mau:
+    cap_nhat_muc_tieu
+    return MOVE den_muc_tieu
+
+if dang_o_pha_line:
+    return bam_line
+
+return scan_ziczac
+\end{lstlisting}
+
+\section{Hiệu chuẩn sai số hướng}
+
+Ở lần chạy đầu tiên, thuật toán lưu vị trí ban đầu $(y_0,x_0)$ rồi gửi một lệnh
+đi thẳng:
+
+\[
+    \texttt{MOVE}(\Delta y = 0.5,\ \Delta x = 0)
+\]
+
+Sau khi UAV di chuyển, telemetry trả về vị trí mới $(y_1,x_1)$. Vector di chuyển
+thực tế là:
+
+\[
+    \Delta y = y_1-y_0,\qquad \Delta x = x_1-x_0
+\]
+
+Góc lệch hướng được ước lượng bằng:
+
+\[
+    \theta = \operatorname{atan2}(\Delta x,\Delta y)
+\]
+
+Giá trị $\theta$ được lưu trong biến \texttt{\_bias\_rad}. Từ đó, mọi vector
+mong muốn trong hệ tọa độ sân sẽ được biến đổi ngược về lệnh trong hệ điều khiển
+của UAV để bù sai số.
+
+Giả sử cần đi một vector mong muốn $(w_y,w_x)$ trong hệ tọa độ sân. Lệnh gửi cho
+UAV được tính như sau:
+
+\[
+\begin{bmatrix}
+cmd_y\\
+cmd_x
+\end{bmatrix}
+=
+\begin{bmatrix}
+\cos\theta & \sin\theta\\
+-\sin\theta & \cos\theta
+\end{bmatrix}
+\begin{bmatrix}
+w_y\\
+w_x
+\end{bmatrix}
+\]
+
+Cách bù này giúp UAV tiến gần tới điểm mục tiêu ngay cả khi engine áp sai số
+hướng ẩn lên chuyển động thật.
+
+\section{Hàm di chuyển tới mục tiêu}
+
+Hàm \texttt{\_move\_to()} nhận telemetry hiện tại và một điểm đích $(y_t,x_t)$.
+Thuật toán tính vector từ UAV tới đích:
+
+\[
+    d_y = y_t-y,\qquad d_x = x_t-x
+\]
+
+Khoảng cách tới đích là:
+
+\[
+    d = \sqrt{d_y^2+d_x^2}
+\]
+
+Nếu khoảng cách lớn hơn giới hạn một bước, vector được chuẩn hóa và cắt về
+$0.5\,m$. Sau đó vector được bù sai số hướng theo ma trận ở phần trên và trả về
+\texttt{HighLevelCommand.move(cmd\_dy, cmd\_dx)}.
+
+Nhờ gom logic này vào một hàm, cả bám line, bay tới vòng và scan ziczac đều dùng
+cùng một cơ chế bù sai số.
+
+\section{Bám line trắng}
+
+Trong pha đầu, UAV dùng ảnh camera để tìm line trắng. Thuật toán tạo mặt nạ màu
+trắng bằng ngưỡng RGB:
+
+\[
+    R>220,\qquad G>220,\qquad B>220
+\]
+
+Sau đó thuật toán gom các pixel trắng thành các connected components. Một cụm
+được xem là line nếu:
+
+\begin{itemize}
+    \item chiều cao cụm đủ lớn, cụ thể \texttt{h >= 55};
+    \item chiều rộng cụm không quá lớn, cụ thể \texttt{w <= 45}.
+\end{itemize}
+
+Trong các cụm hợp lệ, cụm có chiều cao lớn nhất được chọn làm line. Tọa độ tâm
+cụm trên trục ngang được đổi thành độ lệch mét so với tâm ảnh:
+
+\[
+    offset = \frac{cx - center_x}{\texttt{world.SCALE}}
+\]
+
+Nếu $offset>0$, line đang nằm bên phải ảnh nên UAV cần dịch phải. Lệnh bám line
+được tạo bằng cách tiến thêm $0.45\,m$ và sửa ngang một lượng bị kẹp trong
+khoảng $[-0.18,0.18]$:
+
+\[
+    dx_{corr} = \operatorname{clip}(0.9 \times offset,\ -0.18,\ 0.18)
+\]
+
+Khi không thấy line trong 2 tick liên tiếp, thuật toán kết luận UAV đã đi hết
+đoạn line và chuyển sang pha scan.
+
+\section{Nhận diện vòng màu}
+
+Thuật toán nhận diện ba loại vòng còn chưa thả: đỏ, vàng và xanh. Mỗi màu được
+tách bằng ngưỡng RGB:
+
+\begin{center}
+\begin{tabular}{>{\ttfamily}l>{\raggedright\arraybackslash}p{9cm}c}
+\toprule
+Màu & Điều kiện ngưỡng & Bán kính ước lượng \\
+\midrule
+red & R $>$ 150, G $<$ 120, B $<$ 120 & 0.50 m \\
+yellow & R $>$ 180, G $>$ 140, B $<$ 120 & 0.30 m \\
+blue & R $<$ 120, 60 $<$ G $<$ 170, B $>$ 150 & 0.20 m \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Sau khi có mặt nạ màu, thuật toán tiếp tục dùng connected components để lấy các
+cụm đủ lớn. Với mỗi cụm, tâm ảnh $(c_x,c_y)$ được đổi sang tọa độ tương đối so
+với UAV:
+
+\[
+    r_x = \frac{c_x-center_x}{\texttt{world.SCALE}},
+    \qquad
+    r_y = \frac{center_y-c_y}{\texttt{world.SCALE}}
+\]
+
+Từ đó suy ra tọa độ sân của vòng:
+
+\[
+    y_{target} = y_{uav}+r_y,\qquad
+    x_{target} = x_{uav}+r_x
+\]
+
+Để giảm nhiễu, thuật toán chỉ giữ các phát hiện nằm trong vùng hợp lý của sân:
+
+\[
+    7.2 \le y_{target} \le 13.6,\qquad |x_{target}| \le 3.2
+\]
+
+Nếu có nhiều vòng trong ảnh, thuật toán chọn vòng gần tâm ảnh nhất khi chưa có
+mục tiêu. Nếu đang theo một mục tiêu cũ, thuật toán chọn phát hiện gần mục tiêu
+cũ nhất để tránh đổi mục tiêu liên tục.
+
+\section{Quét ziczac khi mất line}
+
+Sau khi không còn thấy line trắng, UAV lấy vị trí hiện tại làm điểm bắt đầu và
+sinh một danh sách waypoint để quét vùng trước mặt. Các hằng số đang dùng là:
+
+\begin{itemize}
+    \item \texttt{SCAN\_WIDTH\_M = 2.6}: quét sang trái/phải quanh trục giữa.
+    \item \texttt{SCAN\_FORWARD\_M = 5.8}: chiều dài vùng quét theo hướng tiến.
+    \item \texttt{SCAN\_ROW\_STEP\_M = 0.8}: khoảng cách giữa hai hàng quét.
+\end{itemize}
+
+Các điểm quét được tạo theo dạng ziczac:
+
+\begin{lstlisting}
+points = [(start_y, center_x)]
+for row in rows:
+    y = start_y + row * SCAN_ROW_STEP_M
+    left = center_x - SCAN_WIDTH_M
+    right = center_x + SCAN_WIDTH_M
+
+    if row is even:
+        points += [(y, left), (y, right)]
+    else:
+        points += [(y, right), (y, left)]
+\end{lstlisting}
+
+Khi UAV tới gần waypoint hiện tại dưới $0.18\,m$, thuật toán chuyển sang
+waypoint tiếp theo. Nếu đã đi hết danh sách waypoint mà vẫn chưa đủ 5 vòng, thuật
+toán sinh lại đường scan từ vị trí hiện tại và tiếp tục tìm kiếm.
+
+\section{Thả bóng}
+
+Việc quyết định thời điểm thả bóng không dựa trực tiếp vào khoảng cách tính từ
+ảnh, mà dùng \texttt{drone.suggest\_dropper()}. Hàm này trả về chỉ số dropper
+nếu có dropper đang nằm trên một vòng chưa được thả. Khi nhận được chỉ số hợp lệ,
+controller gửi:
+
+\[
+    \texttt{HighLevelCommand.drop(i)}
+\]
+
+Sau khi gửi lệnh thả, controller so sánh \texttt{dropped\_count} trước và sau
+lệnh. Nếu số vòng đã thả trúng tăng lên, mục tiêu hiện tại được xóa để UAV tiếp
+tục tìm vòng tiếp theo.
+
+\section{Điều kiện kết thúc}
+
+Thuật toán kết thúc khi một trong hai điều kiện sau đúng:
+
+\begin{itemize}
+    \item \texttt{telemetry.dropped\_count >= world.N\_DROPPERS};
+    \item \texttt{telemetry.balls\_left <= 0}.
+\end{itemize}
+
+Khi đó \texttt{policy()} trả về \texttt{HighLevelCommand.none()}. Trong hàm
+\texttt{update()}, nếu nhận lệnh \texttt{NONE}, biến \texttt{done} được đặt
+thành \texttt{True} để dừng controller.
+
+\section{Pseudo-code đầy đủ}
+
+\begin{lstlisting}
+while not done:
+    telemetry = drone.get_telemetry()
+    frame = vision.read()
+
+    if dropped_count >= 5 or balls_left <= 0:
+        return NONE
+
+    if not calibrated:
+        if first_calibration_tick:
+            save current position
+            return MOVE(0.5, 0)
+        else:
+            measure real displacement
+            bias = atan2(dx, dy)
+            calibrated = True
+
+    dropper = drone.suggest_dropper()
+    if dropper is not None:
+        return DROP(dropper)
+
+    detections = detect_colored_targets(frame)
+    if detections is not empty:
+        target = choose_detection(detections)
+        target_pos = target.world_position
+
+    if target_pos is not None:
+        return move_to(target_pos)
+
+    if phase == "line":
+        line = detect_white_line(frame)
+        if line is found:
+            return follow_line(line)
+        else if line_lost_for_2_ticks:
+            phase = "scan"
+            build_zigzag_scan()
+
+    return move_to(next_scan_waypoint)
+\end{lstlisting}
+
+\section{Đánh giá}
+
+Thuật toán có một số ưu điểm chính:
+
+\begin{itemize}
+    \item Không phụ thuộc vào vị trí hardcode của từng vòng trong map.
+    \item Có bước tự hiệu chuẩn để bù sai số hướng ẩn.
+    \item Ưu tiên mục tiêu nhìn thấy bằng camera nên có thể rời đường scan ngay
+    khi phát hiện vòng.
+    \item Đường scan ziczac đơn giản, bao phủ được vùng thả và dễ điều chỉnh
+    bằng các hằng số \texttt{SCAN\_*}.
+\end{itemize}
+
+Một số hạn chế còn tồn tại:
+
+\begin{itemize}
+    \item Ngưỡng màu RGB là ngưỡng cố định, phù hợp với simulator hiện tại nhưng
+    chưa đủ bền nếu ánh sáng hoặc màu ảnh thay đổi mạnh.
+    \item Thuật toán connected components tự viết chỉ dùng lân cận 4 hướng, đủ
+    cho mô phỏng nhưng chưa tối ưu cho ảnh lớn hoặc nhiễu cao.
+    \item Đường scan chưa dùng thông tin xác suất vùng chưa quan sát; nó chỉ
+    quét đều theo ziczac.
+\end{itemize}
+
+\section{Kết luận}
+
+File \texttt{mission/auto.py} hiện thực một chiến lược điều khiển theo cảm biến:
+UAV tự đo sai số hướng, bám line để vào vùng nhiệm vụ, dùng camera để nhận diện
+vòng màu, bay tới mục tiêu gần nhất và thả bóng khi dropper nằm đúng vị trí. Khi
+không thấy mục tiêu, UAV quét ziczac để mở rộng vùng quan sát. Cách tổ chức này
+phù hợp với yêu cầu của simulator vì nó không cần đọc trực tiếp map thật, không
+cần biết sai số hướng ẩn, và chỉ ra quyết định thông qua các API điều khiển mức
+cao.
+
+\end{document}

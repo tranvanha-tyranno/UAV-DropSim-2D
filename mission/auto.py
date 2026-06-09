@@ -1,22 +1,26 @@
 """
-mission/auto.py -- Chế độ TỰ ĐỘNG.
+mission/auto.py -- Bộ điều khiển TỰ ĐỘNG cho UAV.
 
-Nhiệm vụ hiện tại: UAV bám line trắng ở đoạn đầu, sau đó tự quét vùng thả bằng
-camera và thả đủ 5 bóng vào các vòng màu.
+Mục tiêu:
+  - UAV đi theo line trắng ở đoạn đầu để vào vùng thả.
+  - Sau đó dùng camera để quét ziczac, tìm các vòng màu và thả đủ 5 bóng.
 
-Chỉ chạm 2 cổng:
-  - vision.read()           -> ndarray ảnh camera hiện tại (để detect line/vòng)
-  - drone.get_telemetry()   -> Telemetry (y_m, x_m, balls_left, dropped_count)
-  - drone.command(cmd)      -> gửi HighLevelCommand
+Các cổng được dùng:
+  - vision.read()         -> ảnh camera hiện tại (ndarray RGB)
+  - drone.get_telemetry() -> Telemetry(y_m, x_m, balls_left, dropped_count)
+  - drone.command(cmd)    -> gửi HighLevelCommand
 
-policy() trả về HighLevelCommand:
-  - HighLevelCommand.move(dy, dx)   # đi 1 bước (engine clamp <=0.5m, có sai số ẩn)
-  - HighLevelCommand.drop(i)        # thả bóng từ dropper i
-  - HighLevelCommand.none()         # đứng yên / kết thúc
+Luồng chính của policy():
+  1. Hiệu chuẩn sai số hướng bằng một bước đi thử và telemetry thật.
+  2. Nếu có dropper đang nằm đúng trên vòng chưa thả thì ưu tiên DROP.
+  3. Nếu camera thấy vòng màu thì bay tới vòng đó.
+  4. Nếu còn line trắng thì bám line để tiến vào vùng nhiệm vụ.
+  5. Nếu mất line thì quét ziczac để mở rộng vùng tìm kiếm.
 
-LƯU Ý: có sai số hướng ẩn -> lệnh "đi thẳng" sẽ TRÔI lệch. Thuật toán không đọc
-heading_bias (môi trường giấu), mà tự hiệu chuẩn từ telemetry rồi dùng camera để
-bám line / detect vòng màu.
+Lưu ý:
+  - Mỗi lệnh MOVE bị engine giới hạn tối đa 0.5m.
+  - Sai số hướng ẩn không được đọc trực tiếp, mà được bù bằng góc hiệu chuẩn.
+  - Khi đã thả đủ 5 bóng hoặc hết bóng, controller trả NONE để kết thúc.
 """
 
 from __future__ import annotations
