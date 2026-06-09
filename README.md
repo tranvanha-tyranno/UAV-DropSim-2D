@@ -1,165 +1,224 @@
-# Drone Drop Sim - Auto Drop 5 Targets
+# UAV DropSim 2D
 
-Trình mô phỏng (Pygame) cho bài toán drone thả bóng với **1 camera top-down**. Dùng để
-luyện/viết thuật toán điều khiển tự động (`mission/auto.py`) mà **không cần phần cứng thật**.
+Trình mô phỏng 2D bằng Pygame cho bài toán UAV bay theo line, tìm vòng màu bằng
+camera top-down và thả bóng vào đủ 5 mục tiêu. Dự án dùng để thử nghiệm thuật
+toán điều khiển tự động trong `mission/auto.py` mà không cần phần cứng thật.
 
-Drone bay dọc một line trắng vào vùng thả bóng, nhìn xuống bằng 1 camera 90°, mang 5 quả bóng ở
-5 bộ phận thả (dropper). Môi trường có **sai số hướng ẩn** mô phỏng sai lệch thực tế.
+Repository: <https://github.com/tranvanha-tyranno/UAV-DropSim-2D.git>
 
----
+## Tải source code v1.0.0
 
-## 1. Cài đặt & chạy
+Khuyến nghị tải đúng tag `v1.0.0` để mã nguồn khớp với tài liệu này.
+
+Cách 1: clone bằng Git.
 
 ```bash
-pip install pygame numpy
+git clone --branch v1.0.0 --depth 1 https://github.com/tranvanha-tyranno/UAV-DropSim-2D.git
+cd UAV-DropSim-2D
+```
 
-# (tùy chọn) sinh lại 5 map
-python world.py --seed 7
+Cách 2: tải file nén source code.
 
-# chế độ người dùng (nhập tay) - mặc định
+- ZIP: <https://github.com/tranvanha-tyranno/UAV-DropSim-2D/archive/refs/tags/v1.0.0.zip>
+- TAR.GZ: <https://github.com/tranvanha-tyranno/UAV-DropSim-2D/archive/refs/tags/v1.0.0.tar.gz>
+
+## Tạo môi trường Python
+
+Dự án cần Python 3.10 trở lên. Nên dùng môi trường ảo để các thư viện không lẫn
+với hệ thống.
+
+Trên Linux/macOS:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+Trên Windows PowerShell:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+Nếu PowerShell chặn activate script, chạy:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+Thoát môi trường ảo:
+
+```bash
+deactivate
+```
+
+## Chạy mô phỏng
+
+Chế độ người dùng nhập tay:
+
+```bash
 python app.py --mode user --map 1
+```
 
-# chế độ tự động (logic ở mission/auto.py)
+Chế độ tự động, dùng thuật toán trong `mission/auto.py`:
+
+```bash
 python app.py --mode auto --map 1
 ```
 
-- `--map 1` = map **cố định** (đúng bản đồ thi đấu). `--map 2..5` = map **random**.
-- Chạy từ máy có màn hình (cửa sổ Pygame). Trái = camera 640×640, phải = HUD + minimap.
+Tham số:
 
-### Điều khiển (mode user)
-Gõ vào ô nhập rồi **Enter**:
-- `dy dx`  → đi: `dy` tiến (+Y), `dx` sang phải (+X). VD `2 0.5`. Tự chia bước ≤ 0.5 m và chạy dần.
-- `d`        → thả bóng từ dropper đang nằm trên 1 vòng (tự chọn).
-- `d1`..`d5` → thả bóng từ dropper cụ thể.
+- `--mode user`: điều khiển bằng lệnh nhập tay.
+- `--mode auto`: UAV tự bám line, tìm vòng và thả bóng.
+- `--map 1`: map cố định.
+- `--map 2..5`: map random đã lưu trong thư mục `maps/`.
 
-Phím chung: **M** đổi map · **R** reset map (sai số mới) · **ESC** thoát.
+Trong cửa sổ Pygame:
 
----
+- Khung bên trái là ảnh camera top-down `640x640`.
+- Khung bên phải là HUD và minimap.
+- Phím `M`: đổi map.
+- Phím `R`: reset môi trường, sinh sai số hướng mới.
+- Phím `ESC`: thoát.
 
-## 2. Hệ tọa độ & sân
+Điều khiển ở `--mode user`:
 
-Tọa độ ghi dạng **(y, x)**, đơn vị mét:
-- **+Y** = đi thẳng dọc line (forward) → **lên trên** trong ảnh camera.
-- **+X** = sang **phải** → sang phải trong ảnh camera.
+- Nhập `dy dx` rồi Enter để di chuyển, ví dụ `2 0.5`.
+- Nhập `d` để thả bằng dropper đang nằm trên vòng hợp lệ.
+- Nhập `d1` đến `d5` để thả bằng dropper cụ thể.
 
-Sân (theo bản đồ thi đấu):
-- Line trắng: `(0,0) → (7.5,0)`.
-- Đầu line (7.5) = mép gần vòng đỏ trung tâm-cạnh; tâm vùng thả `(10.5, 0)`, bán kính `2.5 m`
-  (vùng tròn này **không vẽ** trên camera).
-- **5 vòng tròn:** 1 đỏ ở tâm + 4 vòng tâm nằm trên đường biên r=2.5 (mỗi 1/4 cung tối đa 1 vòng):
-  đỏ r=0.5, vàng r=0.3 ×2, xanh r=0.2.
-
-Camera: 640×640 px ↔ 2×2 m thực (**320 px/m**), tâm ảnh = vị trí drone.
-
-### Sai số hướng ẩn (quan trọng)
-Lúc khởi tạo, drone bị lệch hướng ngẫu nhiên **±5.00°–9.99°** (không hiển thị ở đâu). **Bản đồ/camera
-vẫn hiển thị tọa độ chuẩn** (line thẳng) — sai số **chỉ** tác động lên **chuyển động**: ra lệnh
-"đi thẳng" thì drone sẽ **trôi lệch** dần. Thuật toán phải tự phát hiện sai số và bù lại khi bay.
-
----
-
-## 3. Kiến trúc 3 layer
-
-```
-VISION ──Target(frame)──▶ MISSION ──HighLevelCommand──▶ DRONE ──▶ (engine vật lý)
-  ▲ frame ảnh                 │  quyết định                 │ thực thi + sai số ẩn
-  └───────────────── Telemetry ◀───────────────────────────┘
-```
-
-| Thư mục | Vai trò | Cổng giao tiếp |
-|---|---|---|
-| `vision/` | Cấp **frame ảnh** camera (sensor) | `VisionAPI.read()` → ndarray (640,640,3) RGB |
-| `mission/` | **Quyết định** (user/auto) | phát `HighLevelCommand` (MOVE / DROP / NONE) |
-| `drone/` | **Thực thi**: di chuyển (+ sai số ẩn), thả bóng | `DroneAPI.command()` , `get_telemetry()` |
-| `world.py` | Môi trường/cấu hình dùng chung (map, tọa độ, hằng số) | — |
-| `ui/runner.py` | Cửa sổ Pygame + HUD/minimap | — |
-
-Các layer **chỉ chạm nhau qua API**, payload là dataclass:
-- `Telemetry(y_m, x_m, balls_left, dropped_count)` — **không** lộ sai số hướng.
-- `HighLevelCommand.move(dy, dx)` / `.drop(i)` / `.none()`.
-
-### Cây file
-```
-testcases/
-├── app.py            entry: parse args + wire 3 layer
-├── world.py          map, tọa độ, màu, hằng số (dùng chung)
-├── maps/             map_01..05.json
-├── vision/   render.py · api.py(VisionAPI)
-├── drone/    state.py(Drone) · engine.py · telemetry.py · api.py(DroneAPI)
-├── mission/  command.py · loader.py · mission.json · controller.py · user.py · auto.py
-└── ui/       runner.py
-```
-
----
-
-## 4. Thuật toán tự động trong `mission/auto.py`
-
-File `mission/auto.py` hiện đã có thuật toán để UAV tự tìm và thả bóng vào đủ **5 ô tròn**.
-Thuật toán chỉ điều khiển qua API của simulator:
-
-```python
-frame = self.vision.read()              # ndarray (640,640,3) RGB — ảnh camera hiện tại
-telem = self.drone.get_telemetry()      # y_m, x_m, balls_left, dropped_count
-self.drone.command(HighLevelCommand.move(dy, dx) | .drop(i) | .none())
-```
-
-### Luồng xử lý
-
-1. **Hiệu chuẩn sai số hướng**
-   - UAV bay thử 1 bước thẳng.
-   - Đọc telemetry sau bước đó để biết thực tế bị lệch trái/phải bao nhiêu.
-   - Từ đó tính góc lệch và bù ngược lại ở các lệnh bay sau.
-
-2. **Bám line ở đoạn đầu**
-   - Khi còn thấy line trắng trong camera, UAV giữ line gần giữa ảnh và bay tiến.
-   - Line chỉ dùng để đưa UAV vào vùng thả ban đầu, không dùng để tìm toàn bộ các ô.
-
-3. **Quét ziczac khi hết line**
-   - Khi không còn thấy line, UAV chuyển sang scan ziczac trong vùng trước mặt.
-   - Scan ziczac không dùng góc 180/150/... và không biết trước vị trí từng ô.
-   - Mục tiêu của scan chỉ là đưa camera đi qua đủ nhiều vùng để phát hiện vòng màu.
-
-4. **Nhận diện vòng bằng camera**
-   - Thuật toán tách màu đỏ, vàng, xanh từ frame RGB.
-   - Các pixel cùng màu được gom thành cụm bằng connected components.
-   - Tâm cụm màu được đổi từ tọa độ ảnh sang tọa độ mét dựa trên `world.SCALE`.
-
-5. **Bay tới vòng và thả bóng**
-   - Khi thấy một vòng, UAV bay tới tâm vòng đó.
-   - Mỗi tick đều gọi `drone.suggest_dropper()` để kiểm tra có dropper nào đang nằm trên vòng chưa thả không.
-   - Nếu có, UAV gửi lệnh `HighLevelCommand.drop(i)`.
-   - Vòng đã thả sẽ chuyển sang màu xám, nên không bị detect lại.
-
-6. **Kết thúc**
-   - Khi `telemetry.dropped_count == 5`, controller trả `HighLevelCommand.none()` và dừng.
-
-### Pseudo-code
+## Cấu trúc dự án
 
 ```text
-while chua_tha_du_5_o:
-    neu_chua_hieu_chuan:
-        bay_thu_1_buoc_va_tinh_goc_lech
-        continue
-
-    neu_dropper_dang_nam_tren_vong:
-        tha_bong
-        continue
-
-    neu_camera_thay_vong_mau:
-        tinh_toa_do_vong_tu_anh
-        bay_toi_vong
-        continue
-
-    neu_con_thay_line_trang:
-        bam_line_va_bay_tien
-    else:
-        scan_ziczac_de_tim_vong
+UAV-DropSim-2D/
+├── app.py                 # điểm vào chương trình
+├── world.py               # hằng số sân, camera, map, màu
+├── requirements.txt       # thư viện Python cần cài
+├── maps/                  # map_01..05.json
+├── drone/                 # engine vật lý, telemetry, DroneAPI
+├── mission/               # controller user/auto và lệnh HighLevelCommand
+├── ui/                    # cửa sổ Pygame, HUD, minimap
+└── vision/                # render camera và VisionAPI
 ```
 
-### Ghi chú về scan ziczac
+Luồng 3 layer:
 
-Sau khi hết line, UAV không bay theo các góc quanh hình tròn nữa. Nó lấy vị trí hiện tại làm điểm
-bắt đầu, rồi quét trái/phải theo từng hàng:
+```text
+VISION  ->  MISSION  ->  DRONE
+frame       decision     execute
+            command      telemetry
+```
+
+Các API chính:
+
+- `VisionAPI.read()` trả về ảnh camera RGB dạng `ndarray`.
+- `DroneAPI.get_telemetry()` trả về `y_m`, `x_m`, `balls_left`, `dropped_count`.
+- `DroneAPI.command(cmd)` thực thi `HighLevelCommand`.
+- `HighLevelCommand.move(dy, dx)` di chuyển một bước.
+- `HighLevelCommand.drop(i)` thả bóng từ dropper `i`.
+- `HighLevelCommand.none()` đứng yên hoặc kết thúc.
+
+## Sân, camera và tọa độ
+
+Tọa độ dùng dạng `(y, x)`, đơn vị mét:
+
+- `+Y`: hướng tiến dọc line trắng.
+- `+X`: hướng sang phải.
+- Line trắng: từ `(0.0, 0.0)` đến `(7.5, 0.0)`.
+- Tâm vùng thả: `(10.5, 0.0)`.
+- Bán kính vùng thả: `2.5 m`.
+- Camera: `640x640 px`, nhìn vùng `2m x 2m`.
+- Tỉ lệ ảnh: `320 px/m`.
+
+Mỗi map có 5 vòng:
+
+- 1 vòng đỏ ở tâm vùng thả.
+- 4 vòng nằm trên biên vùng thả.
+- Vòng đỏ bán kính `0.5 m`.
+- Vòng vàng bán kính `0.3 m`.
+- Vòng xanh bán kính `0.2 m`.
+
+Môi trường có sai số hướng ẩn khoảng `5.00` đến `9.99` độ. Sai số này không lộ
+qua telemetry; nó chỉ làm lệnh di chuyển bị lệch so với hướng mong muốn. Vì vậy
+thuật toán tự động phải tự hiệu chuẩn trước khi bay.
+
+## Thuật toán tự động trong `mission/auto.py`
+
+`mission/auto.py` hiện thực `AutoController`. Controller chỉ dùng camera,
+telemetry và lệnh mức cao, không đọc trực tiếp vị trí thật của vòng trong map.
+
+Các hằng số chính:
+
+```python
+ACT_EVERY = 4
+TARGET_COUNT = world.N_DROPPERS
+SCAN_WIDTH_M = 2.6
+SCAN_FORWARD_M = 5.8
+SCAN_ROW_STEP_M = 0.8
+```
+
+### 1. Hiệu chuẩn sai số hướng
+
+Ở tick đầu, UAV lưu vị trí hiện tại rồi gửi một lệnh đi thẳng dài
+`world.MAX_STEP_M = 0.5 m`.
+
+Sau khi UAV di chuyển, thuật toán đọc telemetry để lấy vector di chuyển thật:
+
+```text
+dy = y_hien_tai - y_ban_dau
+dx = x_hien_tai - x_ban_dau
+bias = atan2(dx, dy)
+```
+
+Góc `bias` này được lưu vào `_bias_rad`. Từ đó, mọi lệnh bay tới điểm mục tiêu
+đều được xoay ngược lại để bù sai số hướng.
+
+### 2. Di chuyển tới một điểm
+
+Hàm `_move_to()` nhận điểm đích `(y_m, x_m)`, tính vector từ UAV tới đích, giới
+hạn độ dài vector tối đa `0.5 m`, rồi bù góc lệch hướng:
+
+```text
+cmd_dy = cos(bias) * wy + sin(bias) * wx
+cmd_dx = -sin(bias) * wy + cos(bias) * wx
+```
+
+Nhờ vậy, dù engine áp sai số hướng ẩn, vector di chuyển thật vẫn tiến gần về
+tọa độ mong muốn trong hệ tọa độ sân.
+
+### 3. Bám line trắng
+
+Ở đoạn đầu, UAV tìm line trắng trong ảnh camera:
+
+```python
+mask = (r > 220) & (g > 220) & (b > 220)
+```
+
+Các pixel trắng được gom thành connected components. Một cụm được xem là line
+nếu đủ cao và đủ hẹp:
+
+- `h >= 55`
+- `w <= 45`
+
+Thuật toán chọn cụm line cao nhất, tính độ lệch ngang của tâm line so với tâm
+ảnh, rồi vừa bay tiến vừa sửa ngang:
+
+```text
+dx_correction = clip(offset_m * 0.9, -0.18, 0.18)
+target_y = y_hien_tai + 0.45
+target_x = x_hien_tai + dx_correction
+```
+
+Nếu không thấy line trong 2 tick liên tiếp, UAV chuyển sang pha scan.
+
+### 4. Quét ziczac khi mất line
+
+Khi hết line, UAV tự sinh các waypoint ziczac từ vị trí hiện tại:
 
 ```text
 trai -> phai
@@ -168,25 +227,128 @@ trai -> phai
 ...
 ```
 
-Các hằng số chính trong `mission/auto.py`:
+Ý nghĩa các hằng số scan:
 
-```python
-SCAN_WIDTH_M = 2.6
-SCAN_FORWARD_M = 5.8
-SCAN_ROW_STEP_M = 0.8
+- `SCAN_WIDTH_M = 2.6`: quét sang trái/phải quanh trục giữa. Vùng thả có bán
+  kính `2.5 m`, nên `2.6 m` phủ hết hai biên và dư một chút sai số.
+- `SCAN_FORWARD_M = 5.8`: quét từ cuối line gần `y = 7.5` tới mép xa vùng thả
+  gần `y = 13.0`, có thêm khoảng dự phòng.
+- `SCAN_ROW_STEP_M = 0.8`: khoảng cách giữa hai hàng quét. Camera nhìn vùng
+  `2m x 2m`, nên bước `0.8 m` tạo vùng chồng lấn để giảm nguy cơ bỏ sót vòng
+  nhỏ, đặc biệt là vòng xanh bán kính `0.2 m`.
+
+Nếu đi hết danh sách waypoint mà vẫn chưa thả đủ 5 bóng, controller sinh lại
+đường scan từ vị trí hiện tại và tiếp tục tìm.
+
+### 5. Nhận diện vòng màu
+
+Thuật toán tách ba màu chính bằng ngưỡng RGB:
+
+| Màu | Điều kiện RGB |
+|---|---|
+| Đỏ | `R > 150`, `G < 120`, `B < 120` |
+| Vàng | `R > 180`, `G > 140`, `B < 120` |
+| Xanh | `R < 120`, `60 < G < 170`, `B > 150` |
+
+Sau khi có mask màu, thuật toán gom cụm bằng connected components. Tâm cụm
+trong ảnh được đổi sang tọa độ sân:
+
+```text
+rx = (cx - center_x) / world.SCALE
+ry = (center_y - cy) / world.SCALE
+target_y = telemetry.y_m + ry
+target_x = telemetry.x_m + rx
 ```
 
-Nhờ vậy thuật toán thực tế hơn: line chỉ dùng ở đoạn đầu, còn việc tìm ô phụ thuộc vào camera và
-đường scan tự sinh.
+Để lọc nhiễu, chỉ giữ các detection nằm trong vùng hợp lý:
 
-### Quy ước
-- `move(dy, dx)`: 1 bước, engine tự giới hạn ≤ 0.5 m và áp sai số ẩn. Gọi lại mỗi tick.
-- `drop(i)`: thả bóng dropper `i` (0..4). Trúng vòng → `telemetry.dropped_count` tăng.
-- Trả `none()` để kết thúc.
+```text
+7.2 <= target_y <= 13.6
+abs(target_x) <= 3.2
+```
 
-### Kiểm tra
+Nếu chưa có mục tiêu, UAV chọn vòng gần tâm ảnh nhất. Nếu đang theo một mục tiêu
+cũ, UAV chọn detection gần mục tiêu cũ nhất để tránh đổi mục tiêu liên tục.
+
+### 6. Thả bóng
+
+Mỗi tick, controller gọi:
+
+```python
+dropper = self.drone.suggest_dropper()
+```
+
+Nếu kết quả khác `None`, tức là có dropper đang nằm trên một vòng chưa thả. Khi
+đó controller gửi:
+
+```python
+HighLevelCommand.drop(dropper)
+```
+
+Sau khi thả, controller so sánh `dropped_count` trước và sau lệnh. Nếu tăng,
+mục tiêu hiện tại được xóa để UAV tìm vòng tiếp theo.
+
+### 7. Điều kiện kết thúc
+
+Controller trả `HighLevelCommand.none()` và dừng khi:
+
+- `telemetry.dropped_count >= 5`, hoặc
+- `telemetry.balls_left <= 0`.
+
+Pseudo-code tổng quát:
+
+```text
+while chua_xong:
+    if da_tha_du_5_vong or het_bong:
+        return NONE
+
+    if chua_hieu_chuan:
+        bay_thu_1_buoc_va_tinh_goc_lech
+        continue
+
+    if co_dropper_dang_nam_tren_vong:
+        return DROP
+
+    if camera_thay_vong_mau:
+        cap_nhat_muc_tieu
+        return bay_toi_muc_tieu
+
+    if con_thay_line:
+        return bam_line
+
+    return scan_ziczac
+```
+
+## Kiểm tra nhanh
+
+Chạy auto trên map cố định:
+
 ```bash
 python app.py --mode auto --map 1
 ```
-Quan sát minimap/HUD: `Dropped circles` cần đạt `5/5`. Đổi map bằng **M** để kiểm tra map 2-5,
-hoặc bấm **R** để reset map và sinh sai số hướng mới.
+
+Kỳ vọng: HUD hiển thị số vòng đã thả tăng dần tới `5/5`.
+
+Chạy thử các map khác:
+
+```bash
+python app.py --mode auto --map 2
+python app.py --mode auto --map 3
+python app.py --mode auto --map 4
+python app.py --mode auto --map 5
+```
+
+Sinh lại map random với seed cố định:
+
+```bash
+python world.py --seed 7
+```
+
+## Ghi chú khi phát triển
+
+- Sửa thuật toán tự động trong `mission/auto.py`.
+- Không cần sửa `drone/engine.py` để giải nhiệm vụ; engine cố tình giấu sai số
+  hướng.
+- `mission/user.py` dùng cho điều khiển tay và đối chiếu hành vi.
+- Nếu muốn dùng OpenCV cho xử lý ảnh, có thể cài thêm `opencv-python`, nhưng bản
+  `v1.0.0` chỉ cần `pygame` và `numpy`.
